@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Class — Attendance</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--bg:#fafafa}
+    *{box-sizing:border-box} body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;color:var(--ink);
+      background:var(--bg);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    a{text-decoration:none;color:inherit} .back{color:var(--muted);margin-bottom:.75rem;display:inline-block}
+    h1{margin:.25rem 0 .75rem}
+    .panel{border:1px solid var(--border);background:#fff;border-radius:14px;padding:14px}
+    table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+    th,td{padding:.6rem .75rem;border-bottom:1px solid var(--border);text-align:left} th{background:#f8fafc}
+    #error{white-space:pre-wrap;color:#b00020;margin-top:10px}
+  </style>
+</head>
+<body>
+  <a id="back" class="back" href="./class.html">← Back to Class</a>
+  <h1 id="title">Class — Attendance</h1>
+
+  <div class="panel">
+    <div class="muted" id="subtitle"></div>
+    <table>
+      <thead><tr><th>Student</th><th>RFID</th><th>Scanned At</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div id="error"></div>
+  </div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole, q } from "./js/core.js";
+
+    // ---- Local date helpers ----
+    function pad(n){ return n.toString().padStart(2,'0'); }
+    function prettyLocalDay(dayISO){
+      const [y,m,d] = dayISO.split('-').map(Number);
+      return new Date(y, m-1, d).toLocaleDateString(undefined,{ month:'long', day:'numeric', year:'numeric' });
+    }
+    function utcRangeForLocalDay(dayISO){
+      const [y,m,d] = dayISO.split('-').map(Number);
+      const startLocal = new Date(y, m-1, d, 0,0,0,0);
+      const endLocal   = new Date(y, m-1, d, 23,59,59,999);
+      const startUTC = new Date(startLocal.getTime() - startLocal.getTimezoneOffset()*60000).toISOString();
+      const endUTC   = new Date(endLocal.getTime()   - endLocal.getTimezoneOffset()*60000).toISOString();
+      return { startUTC, endUTC };
+    }
+    // ----------------------------
+
+    const classId = q("class_id");
+    const dayISO  = q("date"); // YYYY-MM-DD
+
+    const titleEl = document.getElementById("title");
+    const subEl   = document.getElementById("subtitle");
+    const tbody   = document.getElementById("tbody");
+    const errEl   = document.getElementById("error");
+    const backA   = document.getElementById("back");
+
+    (async () => {
+      await requireAuth();
+      if ((await getRole())!=="teacher") { location.href="./student_scans.html"; return; }
+      if (!classId || !dayISO){ errEl.textContent="Missing class_id or date"; return; }
+      backA.href = `./class.html?class_id=${classId}`;
+
+      const { data: cls } = await supabase.from("classes")
+        .select("class_code,class_name").eq("id", classId).single();
+      titleEl.textContent = `${cls.class_code} — Attendance`;
+      subEl.textContent   = `Showing scans for ${cls.class_code} on ${prettyLocalDay(dayISO)}`;
+
+      const { startUTC, endUTC } = utcRangeForLocalDay(dayISO);
+
+      const { data: rows, error } = await supabase
+        .from("attendance")
+        .select("scan_time, rfid_uid, students:student_id(full_name)")
+        .eq("class_id", classId)
+        .gte("scan_time", startUTC)
+        .lte("scan_time", endUTC)
+        .order("scan_time", { ascending:true });
+
+      if (error){ errEl.textContent = error.message; return; }
+
+      tbody.innerHTML = "";
+      (rows||[]).forEach(r=>{
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${r.students?.full_name ?? "(no name)"}</td>
+                        <td>${r.rfid_uid}</td>
+                        <td>${new Date(r.scan_time).toLocaleString()}</td>`;
+        tbody.appendChild(tr);
+      });
+      if (!rows?.length) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td colspan="3" class="muted">No scans on this date.</td>`;
+        tbody.appendChild(tr);
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Admin • Developer Mode</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--btn:#2563eb;--btnText:#fff;--bg:#fafafa}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:var(--ink);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem}
+    h1{margin:0}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+    .card{border:1px solid var(--border);background:#fff;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+    .title{font-weight:700}
+    .sub{color:var(--muted);font-size:.95rem}
+    label{font-size:.9rem}
+    input{width:100%;padding:10px;border:1px solid var(--border);border-radius:10px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;padding:.55rem .9rem;border-radius:10px;border:1px solid var(--border);background:#fff;cursor:pointer;font-weight:600}
+    .btn.primary{background:var(--btn);border-color:var(--btn);color:var(--btnText)}
+    .row{display:flex;gap:8px}
+    .muted{color:var(--muted)}
+    .ok{color:#066e2c}
+    .err{color:#b00020;white-space:pre-wrap}
+    .hr{height:1px;background:var(--border);margin:.25rem 0}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Admin • Developer Mode</h1>
+    <div class="row">
+      <a class="btn" href="./admin_dashboard.html">Back to Dashboard</a>
+      <button id="logoutBtn" class="btn">Sign Out</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- 1) Add Student -->
+    <div class="card">
+      <div class="title">Add Student</div>
+      <div class="sub">Insert into <code>public.students</code></div>
+      <div>
+        <label>Full name</label>
+        <input id="s_name" placeholder="Tester Student" />
+      </div>
+      <div>
+        <label>Email</label>
+        <input id="s_email" placeholder="student@msoe.edu" />
+      </div>
+      <div>
+        <label>RFID UID</label>
+        <input id="s_rfid" placeholder="JK3323es" />
+      </div>
+      <div class="row">
+        <button id="btn_add_student" class="btn primary">Add Student</button>
+      </div>
+      <div id="s_msg" class="ok"></div>
+      <div id="s_err" class="err"></div>
+    </div>
+
+    <!-- 2) Add Class -->
+    <div class="card">
+      <div class="title">Add Class</div>
+      <div class="sub">Insert into <code>public.classes</code></div>
+      <div>
+        <label>Class Code</label>
+        <input id="c_code" placeholder="ELE-3701" />
+      </div>
+      <div>
+        <label>Class Name</label>
+        <input id="c_name" placeholder="Controls" />
+      </div>
+      <div class="row">
+        <button id="btn_add_class" class="btn primary">Add Class</button>
+      </div>
+      <div id="c_msg" class="ok"></div>
+      <div id="c_err" class="err"></div>
+    </div>
+
+    <!-- 3) Enroll Student in Class (RFID + class_code) -->
+    <div class="card">
+      <div class="title">Enroll Student in Class</div>
+      <div class="sub">Insert into <code>public.enrollments</code> using RFID + class code</div>
+      <div>
+        <label>RFID UID</label>
+        <input id="e_rfid" placeholder="04AABB11CC22" />
+      </div>
+      <div>
+        <label>Class Code</label>
+        <input id="e_code" placeholder="ELE-3320" />
+      </div>
+      <div class="row">
+        <button id="btn_enroll_student" class="btn primary">Enroll Student</button>
+      </div>
+      <div id="e_msg" class="ok"></div>
+      <div id="e_err" class="err"></div>
+    </div>
+
+    <!-- 4) Enroll Professor to Course (RPC) -->
+    <div class="card">
+      <div class="title">Enroll Professor to Course</div>
+      <div class="sub">Calls <code>public.enroll_professor(email, class_code, full_name)</code></div>
+      <div>
+        <label>Professor Email</label>
+        <input id="p_email" placeholder="teacher2@test.com" />
+      </div>
+      <div>
+        <label>Class Code</label>
+        <input id="p_code" placeholder="ELE-3701" />
+      </div>
+      <div>
+        <label>Full Name (optional)</label>
+        <input id="p_name" placeholder="Dr. Boniwell" />
+      </div>
+      <div class="row">
+        <button id="btn_enroll_prof" class="btn primary">Enroll Professor</button>
+      </div>
+      <div id="p_msg" class="ok"></div>
+      <div id="p_err" class="err"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole } from "./js/core.js";
+    const logoutBtn = document.getElementById("logoutBtn");
+    logoutBtn.onclick = async ()=>{ await supabase.auth.signOut(); location.href="./index.html"; };
+
+    (async () => {
+      await requireAuth();
+      if ((await getRole())!=="admin") { location.href="./index.html"; return; }
+    })();
+
+    // Small helpers
+    const val = id => document.getElementById(id).value.trim();
+    const set = (id, msg) => (document.getElementById(id).textContent = msg || "");
+    const clearMsgs = (...ids) => ids.forEach(i => set(i, ""));
+
+    // 1) Add Student
+    document.getElementById("btn_add_student").onclick = async () => {
+      clearMsgs("s_msg","s_err");
+      const full_name = val("s_name");
+      const email = val("s_email");
+      const rfid_uid = val("s_rfid");
+      if (!full_name || !email || !rfid_uid) { set("s_err","Please fill all fields."); return; }
+
+      const { error } = await supabase.from("students").insert({ full_name, email, rfid_uid });
+      if (error) set("s_err", error.message);
+      else set("s_msg", "✅ Student added.");
+    };
+
+    // 2) Add Class
+    document.getElementById("btn_add_class").onclick = async () => {
+      clearMsgs("c_msg","c_err");
+      const class_code = val("c_code");
+      const class_name = val("c_name");
+      if (!class_code || !class_name) { set("c_err","Please fill all fields."); return; }
+
+      const { error } = await supabase.from("classes").insert({ class_code, class_name });
+      if (error) set("c_err", error.message);
+      else set("c_msg", "✅ Class added.");
+    };
+
+    // 3) Enroll Student (RFID + class_code)
+    document.getElementById("btn_enroll_student").onclick = async () => {
+      clearMsgs("e_msg","e_err");
+      const rfid = val("e_rfid");
+      const code = val("e_code");
+      if (!rfid || !code) { set("e_err","Please provide RFID and class code."); return; }
+
+      // Look up IDs first (safer with PostgREST)
+      const { data: stu, error: e1 } = await supabase.from("students").select("id").eq("rfid_uid", rfid).single();
+      if (e1) { set("e_err", "Student not found for RFID. " + e1.message); return; }
+
+      const { data: cls, error: e2 } = await supabase.from("classes").select("id").eq("class_code", code).single();
+      if (e2) { set("e_err", "Class not found for code. " + e2.message); return; }
+
+      const { error } = await supabase.from("enrollments").insert({ student_id: stu.id, class_id: cls.id });
+      if (error) set("e_err", error.message);
+      else set("e_msg", "✅ Student enrolled.");
+    };
+
+    // 4) Enroll Professor (RPC)
+    document.getElementById("btn_enroll_prof").onclick = async () => {
+      clearMsgs("p_msg","p_err");
+      const p_email = val("p_email");
+      const p_class_code = val("p_code");
+      const p_full_name = val("p_name") || null;
+      if (!p_email || !p_class_code) { set("p_err","Email and class code are required."); return; }
+
+      const { error } = await supabase.rpc("enroll_professor", { p_email, p_class_code, p_full_name });
+      if (error) set("p_err", error.message);
+      else set("p_msg", "✅ Professor enrolled/linked.");
+    };
+  </script>
+</body>
+</html>

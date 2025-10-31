@@ -1,0 +1,132 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Attendance Tracker</title>
+  <style>
+    :root{
+      --border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--btn:#2563eb;--btnText:#fff;--bg:#fafafa;
+    }
+    *{box-sizing:border-box}
+    body{
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;
+      color:var(--ink);
+      background:var(--bg);
+      max-width:1100px;
+      margin:2rem auto;
+      padding:0 1rem;
+    }
+    header{
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      margin-bottom:1.5rem;
+    }
+    h1{margin:0;}
+    .btn{
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      padding:.6rem .9rem;
+      border-radius:10px;
+      border:1px solid var(--border);
+      background:#fff;
+      cursor:pointer;
+      font-weight:600;
+    }
+    .btn.primary{
+      background:var(--btn);
+      border-color:var(--btn);
+      color:var(--btnText);
+    }
+    .grid{
+      display:grid;
+      grid-template-columns:repeat(auto-fill,minmax(240px,1fr));
+      gap:16px;
+    }
+    .card{
+      border:1px solid var(--border);
+      background:#fff;
+      border-radius:14px;
+      padding:16px;
+      display:flex;
+      flex-direction:column;
+      gap:8px;
+      box-shadow:0 1px 4px rgba(0,0,0,0.05);
+    }
+    .title{font-weight:600;font-size:1rem}
+    .sub{color:var(--muted);font-size:.9rem}
+    .error{white-space:pre-wrap;color:#b00020;margin-top:1rem}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Attendance Tracker</h1>
+    <button id="logoutBtn" class="btn">Sign Out</button>
+  </header>
+
+  <div id="grid" class="grid"></div>
+  <div id="error" class="error"></div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole } from "./js/core.js";
+
+    const grid = document.getElementById("grid");
+    const err  = document.getElementById("error");
+    const logoutBtn = document.getElementById("logoutBtn");
+
+    logoutBtn.addEventListener("click", async () => {
+      await supabase.auth.signOut();
+      window.location.href = "./index.html";
+    });
+
+    (async () => {
+      const s = await requireAuth();
+      const role = await getRole();
+      if (role !== "teacher") {
+        window.location.href = "./student_scans.html";
+        return;
+      }
+
+      let { data, error } = await supabase
+        .from("class_professors")
+        .select("classes:class_id(id,class_code,class_name)")
+        .eq("professor_email", s.user.email);
+
+      if (error) {
+        err.textContent = "Failed to load classes:\n" + error.message;
+        return;
+      }
+
+      const classes = (data || []).map(r => r.classes).filter(Boolean);
+
+      if (!classes.length) {
+        grid.innerHTML = `
+          <div class="card">
+            <div class="title">No classes yet</div>
+            <div class="sub">Ask an admin to enroll you in a class via
+              <code>enroll_professor(email, class_code)</code>.
+            </div>
+          </div>`;
+        return;
+      }
+
+      grid.innerHTML = "";
+      classes
+        .sort((a,b)=>(a.class_code||"").localeCompare(b.class_code||""))
+        .forEach(c => {
+          const el = document.createElement("div");
+          el.className = "card";
+          el.innerHTML = `
+            <div class="title">${c.class_code}</div>
+            <div class="sub">${c.class_name}</div>
+            <a class="btn primary" href="./class.html?class_id=${c.id}">
+              Open ${c.class_code}
+            </a>
+          `;
+          grid.appendChild(el);
+        });
+    })();
+  </script>
+</body>
+</html>

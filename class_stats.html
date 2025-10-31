@@ -1,0 +1,109 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Class — Student Statistics</title>
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--bg:#fafafa}
+    *{box-sizing:border-box} body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;color:var(--ink);
+      background:var(--bg);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    a{text-decoration:none;color:inherit} .back{color:var(--muted);margin-bottom:.75rem;display:inline-block}
+    h1{margin:.25rem 0 .75rem}
+    .panel{border:1px solid var(--border);background:#fff;border-radius:14px;padding:14px}
+    .muted{color:var(--muted)}
+    table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+    th,td{padding:.6rem .75rem;border-bottom:1px solid var(--border);text-align:left} th{background:#f8fafc}
+    #error{white-space:pre-wrap;color:#b00020;margin-top:10px}
+  </style>
+</head>
+<body>
+  <a id="back" class="back" href="./class.html">← Back to Class</a>
+  <h1 id="title">Student Statistics</h1>
+  <div class="panel">
+    <div class="muted" id="subtitle">Loading…</div>
+    <table>
+      <thead><tr><th>Student</th><th>Total Scans</th><th>Last Scan</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div id="error"></div>
+  </div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole, q } from "./js/core.js";
+    const classId = q("class_id");
+
+    const titleEl = document.getElementById("title");
+    const subEl   = document.getElementById("subtitle");
+    const tbody   = document.getElementById("tbody");
+    const errEl   = document.getElementById("error");
+    const backA   = document.getElementById("back");
+
+    function semesterStartUTC(now=new Date()){
+      const m = now.getUTCMonth()+1; // 1..12
+      const y = now.getUTCFullYear();
+      if (m >= 8)  return new Date(Date.UTC(y,7,1));  // Fall: Aug 1
+      if (m >= 6)  return new Date(Date.UTC(y,5,1));  // Summer: Jun 1
+      return new Date(Date.UTC(y,0,1));               // Spring: Jan 1
+    }
+
+    (async () => {
+      await requireAuth();
+      if ((await getRole())!=="teacher") { location.href="./student_scans.html"; return; }
+      if (!classId){ errEl.textContent="Missing class_id"; return; }
+      backA.href = `./class.html?class_id=${classId}`;
+
+      const { data: cls } = await supabase.from("classes")
+        .select("class_code,class_name").eq("id", classId).single();
+      titleEl.textContent = `${cls.class_code} — Student Statistics`;
+
+      // Enrolled students
+      const { data: enrolls, error: e1 } = await supabase
+        .from("enrollments")
+        .select("student_id, students:student_id(full_name)")
+        .eq("class_id", classId);
+      if (e1){ errEl.textContent = e1.message; return; }
+
+      // Attendance since semester start
+      const start = semesterStartUTC();
+      const { data: scans, error: e2 } = await supabase
+        .from("attendance")
+        .select("student_id, scan_time")
+        .eq("class_id", classId)
+        .gte("scan_time", start.toISOString());
+      if (e2){ errEl.textContent = e2.message; return; }
+
+      // Aggregate
+      const names = new Map(); // student_id -> name
+      enrolls.forEach(e => names.set(e.student_id, e.students?.full_name ?? "(no name)"));
+
+      const agg = new Map(); // student_id -> { total, last }
+      scans.forEach(r=>{
+        const cur = agg.get(r.student_id) || { total:0, last:null };
+        cur.total++;
+        const t = new Date(r.scan_time);
+        if (!cur.last || t > cur.last) cur.last = t;
+        agg.set(r.student_id, cur);
+      });
+
+      // Render
+      subEl.textContent = `Counting from ${start.toLocaleDateString()} (current semester).`;
+      const rows = [...names.entries()].map(([id, name])=>{
+        const a = agg.get(id) || { total:0, last:null };
+        return { name, total:a.total, last:a.last };
+      }).sort((x,y)=> y.total - x.total || (x.name>y.name?1:-1));
+
+      tbody.innerHTML = "";
+      rows.forEach(r=>{
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${r.name}</td><td>${r.total}</td><td>${r.last? r.last.toLocaleString():"-"}</td>`;
+        tbody.appendChild(tr);
+      });
+      if (!rows.length){
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td colspan="3" class="muted">No enrolled students.</td>`;
+        tbody.appendChild(tr);
+      }
+    })();
+  </script>
+</body>
+</html>

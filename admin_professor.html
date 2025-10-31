@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Admin • Professor Classes</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--btn:#2563eb;--btnText:#fff;--bg:#fafafa}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:var(--ink);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem}
+    h1{margin:0}
+    .btn{display:inline-flex;align-items:center;justify-content:center;padding:.6rem .9rem;border-radius:10px;border:1px solid var(--border);background:#fff;cursor:pointer;font-weight:600}
+    a{text-decoration:none;color:inherit}.back{color:var(--muted);display:inline-block;margin-bottom:.5rem}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+    .card{border:1px solid var(--border);background:#fff;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+    .title{font-weight:600}.sub{color:var(--muted);font-size:.9rem}
+    .error{white-space:pre-wrap;color:#b00020;margin-top:10px}
+  </style>
+</head>
+<body>
+  <header>
+    <a class="back" href="./admin_menu.html">← Back to Professors</a>
+    <button id="logoutBtn" class="btn">Sign Out</button>
+  </header>
+
+  <h1 id="profTitle">Professor</h1>
+  <div class="grid" id="grid"></div>
+  <div id="error" class="error"></div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole, q } from "./js/core.js";
+
+    document.getElementById("logoutBtn").onclick = async ()=>{ await supabase.auth.signOut(); location.href="./index.html"; };
+
+    const email = q("email");
+    const profTitle = document.getElementById("profTitle");
+    const grid = document.getElementById("grid");
+    const err  = document.getElementById("error");
+
+    (async () => {
+      await requireAuth();
+      if ((await getRole())!=="admin") { location.href="./index.html"; return; }
+      if (!email){ err.textContent = "Missing professor email."; return; }
+
+      const { data: prof } = await supabase.from("professors").select("full_name,email").eq("email", email).single();
+      profTitle.textContent = `${prof?.full_name || email} • Classes`;
+
+      const { data, error } = await supabase
+        .from("class_professors")
+        .select("classes:class_id(id,class_code,class_name)")
+        .eq("professor_email", email);
+
+      if (error){ err.textContent = error.message; return; }
+
+      const classes = (data||[]).map(r=>r.classes).filter(Boolean);
+      grid.innerHTML = "";
+      classes.forEach(c=>{
+        const el = document.createElement("div");
+        el.className = "card";
+        el.innerHTML = `
+          <div class="title">${c.class_code}</div>
+          <div class="sub">${c.class_name}</div>
+          <a class="btn" href="./admin_class_days.html?class_id=${c.id}">Open</a>
+        `;
+        grid.appendChild(el);
+      });
+
+      if (!classes.length) {
+        grid.innerHTML = `<div class="card"><div class="title">No classes linked</div><div class="sub">Link via <code>class_professors</code>.</div></div>`;
+      }
+    })();
+  </script>
+</body>
+</html>

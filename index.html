@@ -1,0 +1,176 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>RFID Attendance | Sign in</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{
+      --bg:#f7f8fb; --card:#fff; --ink:#0f172a; --muted:#6b7280;
+      --border:#e5e7eb; --primary:#2563eb; --primaryText:#fff
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:var(--ink)}
+    .wrap{min-height:100dvh;display:grid;place-items:center;padding:24px}
+    .card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--border);
+          border-radius:16px; padding:24px 22px; box-shadow:0 6px 20px rgba(0,0,0,.04)}
+    h1{margin:0 0 4px;font-size:1.25rem}
+    .sub{color:var(--muted);margin:0 0 18px}
+    .tabs{display:flex;gap:8px;margin-bottom:16px}
+    .tab{flex:1;padding:10px;border:1px solid var(--border);border-radius:10px;background:#fff;cursor:pointer;text-align:center}
+    .tab.active{background:#eff6ff;border-color:#bfdbfe}
+    .field{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+    label{font-size:.9rem;color:#111827}
+    input{padding:12px;border:1px solid var(--border);border-radius:10px;font-size:1rem}
+    .row{display:flex;gap:8px;align-items:center}
+    .btn{display:inline-flex;justify-content:center;align-items:center;gap:.5rem;
+         padding:12px;border-radius:10px;border:1px solid var(--border);background:#fff;cursor:pointer;font-weight:600}
+    .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primaryText)}
+    .btn[disabled]{opacity:.6;cursor:not-allowed}
+    .help{font-size:.9rem;color:var(--muted);margin-top:10px}
+    .err{color:#b00020;white-space:pre-wrap;margin-top:10px}
+    .success{color:#066e2c;margin-top:10px;white-space:pre-wrap}
+    .spacer{height:8px}
+    .right{margin-left:auto}
+    .footer{margin-top:14px; display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:.9rem}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>RFID Attendance</h1>
+      <p class="sub">Sign in to continue.</p>
+
+      <div class="tabs">
+        <button id="tabSignIn" class="tab active">Sign In</button>
+        <button id="tabSignUp" class="tab">Sign Up</button>
+      </div>
+
+      <!-- Sign In form -->
+      <form id="formSignIn">
+        <div class="field">
+          <label for="siEmail">Email</label>
+          <input id="siEmail" type="email" placeholder="you@example.com" required />
+        </div>
+        <div class="field">
+          <label for="siPassword">Password</label>
+          <div class="row" style="gap:6px">
+            <input id="siPassword" type="password" placeholder="••••••••" required style="flex:1" />
+            <button type="button" id="siToggle" class="btn" title="Show/Hide password">👁️</button>
+          </div>
+        </div>
+        <div class="spacer"></div>
+        <button id="btnSignIn" class="btn primary" type="submit">Sign In</button>
+        <div id="siMsg" class="err"></div>
+      </form>
+
+      <!-- Sign Up form (optional) -->
+      <form id="formSignUp" style="display:none">
+        <div class="field">
+          <label for="suEmail">Email</label>
+          <input id="suEmail" type="email" placeholder="you@example.com" required />
+        </div>
+        <div class="field">
+          <label for="suPassword">Password</label>
+          <div class="row" style="gap:6px">
+            <input id="suPassword" type="password" placeholder="At least 6 characters" required style="flex:1" />
+            <button type="button" id="suToggle" class="btn" title="Show/Hide password">👁️</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="suName">Full Name (optional)</label>
+          <input id="suName" type="text" placeholder="Jane Doe" />
+        </div>
+        <button id="btnSignUp" class="btn primary" type="submit">Create Account</button>
+        <div id="suMsg" class="success"></div>
+        <div id="suErr" class="err"></div>
+        <p class="help">If email confirmation is enabled in Supabase, check your inbox to verify before signing in.</p>
+      </form>
+
+      <div class="footer">
+        <span id="version" class="help">v1.0</span>
+        <button id="quickLogout" class="btn" style="display:none">Sign out</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { supabase, getRole } from "./js/core.js";
+
+    const tabIn = document.getElementById("tabSignIn");
+    const tabUp = document.getElementById("tabSignUp");
+    const formIn = document.getElementById("formSignIn");
+    const formUp = document.getElementById("formSignUp");
+    const siMsg = document.getElementById("siMsg");
+    const suMsg = document.getElementById("suMsg");
+    const suErr = document.getElementById("suErr");
+    const quickLogout = document.getElementById("quickLogout");
+
+    // Tabs
+    function showSignIn(){ tabIn.classList.add("active"); tabUp.classList.remove("active"); formIn.style.display="block"; formUp.style.display="none"; }
+    function showSignUp(){ tabUp.classList.add("active"); tabIn.classList.remove("active"); formUp.style.display="block"; formIn.style.display="none"; }
+    tabIn.addEventListener("click", showSignIn);
+    tabUp.addEventListener("click", showSignUp);
+
+    // Show/hide password
+    const siPwd = document.getElementById("siPassword");
+    document.getElementById("siToggle").onclick = ()=> siPwd.type = siPwd.type === "password" ? "text" : "password";
+    const suPwd = document.getElementById("suPassword");
+    document.getElementById("suToggle").onclick = ()=> suPwd.type = suPwd.type === "password" ? "text" : "password";
+
+    // If already signed in, auto-route (no intermediate page)
+    (async () => {
+      const { data:{ session } } = await supabase.auth.getSession();
+      if (session) {
+        quickLogout.style.display = "inline-flex";
+        routeByRole(); // go straight to dashboard
+      }
+    })();
+
+    // Sign In
+    formIn.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      siMsg.textContent = "";
+      const btn = document.getElementById("btnSignIn");
+      btn.disabled = true;
+      const email = document.getElementById("siEmail").value.trim();
+      const password = document.getElementById("siPassword").value.trim();
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      btn.disabled = false;
+      if (error) { siMsg.textContent = "❌ " + error.message; return; }
+      routeByRole();
+    });
+
+    // Sign Up (optional)
+    formUp.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      suMsg.textContent = ""; suErr.textContent = "";
+      const btn = document.getElementById("btnSignUp");
+      btn.disabled = true;
+      const email = document.getElementById("suEmail").value.trim();
+      const password = document.getElementById("suPassword").value.trim();
+      const full_name = document.getElementById("suName").value.trim() || null;
+
+      const { data, error } = await supabase.auth.signUp({
+        email, password, options: { data: full_name ? { full_name } : {} }
+      });
+      btn.disabled = false;
+
+      if (error) { suErr.textContent = "❌ " + error.message; return; }
+      suMsg.textContent = "✅ Account created. " + (data?.user?.email_confirmed_at ? "You can sign in now." : "Check your email to confirm, then sign in.");
+      showSignIn();
+    });
+
+    // Quick sign out (only shown if already logged in)
+    quickLogout.onclick = async () => { await supabase.auth.signOut(); quickLogout.style.display="none"; };
+
+    async function routeByRole(){
+      const role = await getRole();
+      if (role === "admin")      window.location.href = "./admin_dashboard.html";
+      else if (role === "teacher") window.location.href = "./class_menu.html";
+      else                        window.location.href = "./student_scans.html";
+    }
+
+  </script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Admin • Daily Attendance %</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--bg:#fafafa;--pill:#eef2ff;--btn:#2563eb;--btnText:#fff}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:var(--ink);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem}
+    h1{margin:0}
+    a{text-decoration:none;color:inherit}.back{color:var(--muted)}
+    .panel{border:1px solid var(--border);background:#fff;border-radius:14px;padding:14px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;padding:.5rem .8rem;border-radius:10px;border:1px solid var(--border);background:#fff;cursor:pointer}
+    .muted{color:var(--muted)} .error{white-space:pre-wrap;color:#b00020;margin-top:10px}
+    table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-top:10px}
+    th,td{padding:.6rem .75rem;border-bottom:1px solid var(--border);text-align:left} th{background:#f8fafc}
+  </style>
+</head>
+<body>
+  <header>
+    <a class="back" href="./admin_menu.html">← Back to Professors</a>
+    <button id="logoutBtn" class="btn">Sign Out</button>
+  </header>
+
+  <h1 id="title">Daily Attendance %</h1>
+
+  <div class="panel">
+    <div class="muted" id="meta">Loading…</div>
+    <table>
+      <thead><tr><th>Date</th><th>Present</th><th>Total Enrolled</th><th>%</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <div id="error" class="error"></div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole, q } from "./js/core.js";
+
+    // ----- local date helpers -----
+    function pad(n){ return n.toString().padStart(2,'0'); }
+    function localDayKeyFromISO(iso){
+      const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    }
+    function prettyLocalDay(dayISO){
+      const [y,m,d] = dayISO.split('-').map(Number);
+      return new Date(y, m-1, d).toLocaleDateString(undefined,{ month:'long', day:'numeric', year:'numeric' });
+    }
+    // ------------------------------
+
+    document.getElementById("logoutBtn").onclick = async ()=>{ await supabase.auth.signOut(); location.href="./index.html"; };
+
+    const classId = q("class_id");
+    const titleEl = document.getElementById("title");
+    const metaEl  = document.getElementById("meta");
+    const tbody   = document.getElementById("tbody");
+    const errEl   = document.getElementById("error");
+
+    (async () => {
+      await requireAuth();
+      if ((await getRole())!=="admin") { location.href="./index.html"; return; }
+      if (!classId){ errEl.textContent = "Missing class_id."; return; }
+
+      // header info
+      const { data: cls } = await supabase.from("classes").select("class_code,class_name").eq("id", classId).single();
+      titleEl.textContent = `${cls.class_code} — Daily Attendance %`;
+
+      // total enrolled
+      const { count: totalEnrolled, error: eEnroll } = await supabase
+        .from("enrollments")
+        .select("id", { count: "exact", head: true })
+        .eq("class_id", classId);
+      if (eEnroll){ errEl.textContent = eEnroll.message; return; }
+
+      // all scans for this class (student_id + scan_time)
+      const { data: scans, error } = await supabase
+        .from("attendance")
+        .select("student_id, scan_time")
+        .eq("class_id", classId)
+        .order("scan_time", { ascending:false });
+      if (error){ errEl.textContent = error.message; return; }
+
+      // unique students per LOCAL day
+      const presentByDay = new Map(); // dayISO -> Set(student_id)
+      (scans||[]).forEach(r=>{
+        const day = localDayKeyFromISO(r.scan_time);
+        if (!presentByDay.has(day)) presentByDay.set(day, new Set());
+        presentByDay.get(day).add(r.student_id);
+      });
+
+      // render rows
+      const days = [...presentByDay.keys()].sort().reverse();
+      metaEl.textContent = days.length ? `${days.length} date${days.length>1?"s":""} with scans` : "No scans yet.";
+
+      tbody.innerHTML = "";
+      days.forEach(day=>{
+        const present = presentByDay.get(day).size;
+        const pct = totalEnrolled ? Math.round((present / totalEnrolled) * 100) : 0;
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${prettyLocalDay(day)}</td>
+          <td>${present}</td>
+          <td>${totalEnrolled}</td>
+          <td>${pct}%</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      if (!days.length) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td colspan="4" class="muted">No attendance recorded yet.</td>`;
+        tbody.appendChild(tr);
+      }
+    })();
+  </script>
+</body>
+</html>

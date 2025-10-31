@@ -1,0 +1,227 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>My Attendance</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--btn:#2563eb;--btnText:#fff;--bg:#fafafa;--pill:#eef2ff}
+    *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;color:var(--ink);
+      background:var(--bg);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem}
+    h1{margin:0}
+    .btn{display:inline-flex;align-items:center;justify-content:center;padding:.6rem .9rem;border-radius:10px;border:1px solid var(--border);background:#fff;cursor:pointer;font-weight:600}
+    .btn.primary{background:var(--btn);border-color:var(--btn);color:var(--btnText)}
+    .muted{color:var(--muted)}
+    .error{white-space:pre-wrap;color:#b00020;margin-top:10px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+    .card{border:1px solid var(--border);background:#fff;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+    .title{font-weight:600;font-size:1rem}.sub{color:var(--muted);font-size:.9rem}
+    a{text-decoration:none;color:inherit}.back{color:var(--muted);margin-bottom:.75rem;display:inline-block}
+    .panel{border:1px solid var(--border);background:#fff;border-radius:14px;padding:14px}
+    details{border:1px solid var(--border);border-radius:12px;padding:10px;margin-top:6px;background:#fff}
+    summary{cursor:pointer;font-weight:600}
+    .pill{padding:.55rem .9rem;border-radius:999px;background:var(--pill);border:1px solid #dfe3ff;display:inline-block;margin:.3rem .4rem .3rem 0}
+    table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-top:10px}
+    th,td{padding:.6rem .75rem;border-bottom:1px solid var(--border);text-align:left} th{background:#f8fafc}
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="pageTitle">My Attendance</h1>
+    <button id="logoutBtn" class="btn">Sign Out</button>
+  </header>
+
+  <!-- State A: class grid -->
+  <div id="classGrid" style="display:none">
+    <p class="muted">Select a class to view your scan history.</p>
+    <div id="grid" class="grid"></div>
+  </div>
+
+  <!-- State B: class detail -->
+  <div id="classDetail" style="display:none">
+    <a id="back" class="back" href="./student_scans.html">← Back to My Classes</a>
+    <h2 id="classHeader">Class</h2>
+
+    <div class="panel">
+      <h3>Dates with scans (this class)</h3>
+      <div class="muted" id="dateMeta">Loading…</div>
+      <div style="margin:.5rem 0 1rem">
+        <button class="btn" id="expandAll">Expand All</button>
+        <button class="btn" id="collapseAll">Collapse All</button>
+      </div>
+      <div id="accordions"></div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h3 id="rosterHeader">Scans</h3>
+      <table>
+        <thead><tr><th>Date</th><th>Time</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="error" class="error"></div>
+
+  <script type="module">
+    import { supabase, requireAuth, q } from "./js/core.js";
+
+    // ---------- Local date helpers ----------
+    function pad(n){ return n.toString().padStart(2,'0'); }
+    function localDayKeyFromISO(iso){
+      const d = new Date(iso);
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    }
+    function prettyLocalDay(dayISO){
+      const [y,m,d] = dayISO.split('-').map(Number);
+      return new Date(y, m-1, d).toLocaleDateString(undefined,{ month:'long', day:'numeric', year:'numeric' });
+    }
+    function monthLabelFromDay(dayISO){
+      const [y,m,d] = dayISO.split('-').map(Number);
+      return new Date(y, m-1, d).toLocaleString(undefined,{ month:'long', year:'numeric' });
+    }
+    // ---------------------------------------
+
+    const logoutBtn = document.getElementById("logoutBtn");
+    logoutBtn.onclick = async ()=>{ await supabase.auth.signOut(); location.href="./index.html"; };
+
+    const classId = q("class_id");
+    const pageTitle = document.getElementById("pageTitle");
+    const errEl = document.getElementById("error");
+
+    const classGrid   = document.getElementById("classGrid");
+    const grid        = document.getElementById("grid");
+
+    const classDetail = document.getElementById("classDetail");
+    const classHeader = document.getElementById("classHeader");
+    const dateMeta    = document.getElementById("dateMeta");
+    const accWrap     = document.getElementById("accordions");
+    const tbody       = document.getElementById("tbody");
+    const rosterHeader= document.getElementById("rosterHeader");
+    const expandAll   = document.getElementById("expandAll");
+    const collapseAll = document.getElementById("collapseAll");
+
+    (async () => {
+      const s = await requireAuth();
+      const email = s.user.email;
+
+      // find student by email
+      const { data: stu, error: e1 } = await supabase
+        .from("students").select("id, full_name").eq("email", email).single();
+      if (e1 || !stu) { errEl.textContent = "No student record for your email."; return; }
+
+      if (!classId) {
+        // ---- State A: class grid ----
+        pageTitle.textContent = "My Classes";
+        classGrid.style.display = "block";
+
+        const { data: enrolls, error: e2 } = await supabase
+          .from("enrollments")
+          .select("classes:class_id(id,class_code,class_name)")
+          .eq("student_id", stu.id);
+        if (e2) { errEl.textContent = e2.message; return; }
+
+        const classes = (enrolls||[]).map(r=>r.classes).filter(Boolean);
+        if (!classes.length) {
+          grid.innerHTML = `<div class="card"><div class="title">No classes yet</div><div class="sub">Ask your instructor to enroll you.</div></div>`;
+          return;
+        }
+
+        grid.innerHTML = "";
+        classes.sort((a,b)=>(a.class_code||"").localeCompare(b.class_code||""))
+          .forEach(c=>{
+            const el = document.createElement("div");
+            el.className = "card";
+            el.innerHTML = `
+              <div class="title">${c.class_code}</div>
+              <div class="sub">${c.class_name}</div>
+              <a class="btn primary" href="./student_scans.html?class_id=${c.id}">Open ${c.class_code}</a>
+            `;
+            grid.appendChild(el);
+          });
+        return;
+      }
+
+      // ---- State B: specific class history ----
+      classDetail.style.display = "block";
+      const { data: cls } = await supabase.from("classes")
+        .select("class_code,class_name").eq("id", classId).single();
+      pageTitle.textContent = "My Attendance";
+      classHeader.textContent = `${cls.class_code} — ${cls.class_name}`;
+
+      // Pull my scans for this class
+      const { data: scans, error: e3 } = await supabase
+        .from("attendance")
+        .select("scan_time")
+        .eq("class_id", classId)
+        .eq("student_id", stu.id)
+        .order("scan_time", { ascending: false });
+      if (e3) { errEl.textContent = e3.message; return; }
+
+      // Group by LOCAL day, then month label
+      const byDay = new Map();  // dayISO -> [Date]
+      (scans||[]).forEach(r=>{
+        const dt = new Date(r.scan_time);
+        const day = localDayKeyFromISO(r.scan_time);
+        if (!byDay.has(day)) byDay.set(day, []);
+        byDay.get(day).push(dt);
+      });
+
+      const byMonth = new Map(); // "Month YYYY" -> [dayISO]
+      [...byDay.keys()].forEach(day=>{
+        const label = monthLabelFromDay(day);
+        if (!byMonth.has(label)) byMonth.set(label, []);
+        byMonth.get(label).push(day);
+      });
+
+      // Accordion UI
+      accWrap.innerHTML = "";
+      let totalDays = 0;
+      [...byMonth.entries()].forEach(([month, days])=>{
+        days.sort().reverse();
+        totalDays += days.length;
+        const det = document.createElement("details");
+        det.open = true;
+        det.innerHTML = `<summary>${month}</summary>`;
+        const bucket = document.createElement("div");
+        days.forEach(d=>{
+          const a = document.createElement("a");
+          a.className = "pill";
+          a.href = "#";
+          a.textContent = prettyLocalDay(d);
+          a.onclick = (ev)=>{ ev.preventDefault(); renderDay(d); };
+          bucket.appendChild(a);
+        });
+        det.appendChild(bucket);
+        accWrap.appendChild(det);
+      });
+      dateMeta.textContent = totalDays ? `${totalDays} date${totalDays>1?'s':''} with scans` : "No scans yet.";
+
+      expandAll.onclick = ()=>[...accWrap.querySelectorAll("details")].forEach(d=>d.open=true);
+      collapseAll.onclick = ()=>[...accWrap.querySelectorAll("details")].forEach(d=>d.open=false);
+
+      // Initial render
+      const firstDay = [...byDay.keys()].sort().reverse()[0];
+      renderDay(firstDay);
+
+      function renderDay(dayISO){
+        tbody.innerHTML = "";
+        rosterHeader.textContent = dayISO ? `Scans — ${prettyLocalDay(dayISO)}` : "Scans";
+        if (!dayISO || !byDay.has(dayISO)) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td colspan="2" class="muted">No scans on this date.</td>`;
+          tbody.appendChild(tr);
+          return;
+        }
+        const times = byDay.get(dayISO).sort((a,b)=>a-b);
+        times.forEach(dt=>{
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${dt.toLocaleDateString()}</td><td>${dt.toLocaleTimeString()}</td>`;
+          tbody.appendChild(tr);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

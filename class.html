@@ -1,0 +1,129 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Class</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--pill:#eef2ff;--btn:#2563eb;--btnText:#fff;--bg:#fafafa}
+    *{box-sizing:border-box} body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;color:var(--ink);
+      background:var(--bg);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    a{text-decoration:none;color:inherit} .back{color:var(--muted);margin-bottom:.75rem;display:inline-block}
+    h1,h3{margin:.25rem 0 .75rem}
+    .row{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
+    .panel{border:1px solid var(--border);background:#fff;border-radius:14px;padding:14px}
+    .muted{color:var(--muted)}
+    details{border:1px solid var(--border);border-radius:12px;padding:10px;margin-top:6px;background:#fff}
+    summary{cursor:pointer;font-weight:600}
+    .pill{padding:.55rem .9rem;border-radius:999px;background:var(--pill);border:1px solid #dfe3ff;display:inline-block;margin:.3rem .4rem .3rem 0}
+    .btn{display:inline-flex;align-items:center;gap:.5rem;padding:.6rem .9rem;border-radius:10px;border:1px solid var(--border);background:#fff;cursor:pointer}
+    .btn.primary{background:var(--btn);border-color:var(--btn);color:var(--btnText)}
+    #error{white-space:pre-wrap;color:#b00020;margin-top:10px}
+  </style>
+</head>
+<body>
+  <a class="back" href="./class_menu.html">← Back to Classes</a>
+  <h1 id="title">Class</h1>
+
+  <div class="row">
+    <div class="panel">
+      <h3>Dates with scans (this semester)</h3>
+      <div class="muted" id="dateMeta">Loading…</div>
+      <div style="margin:.5rem 0 1rem">
+        <button class="btn" id="expandAll">Expand All</button>
+        <button class="btn" id="collapseAll">Collapse All</button>
+      </div>
+      <div id="accordions"></div>
+    </div>
+
+    <div class="panel">
+      <h3>Student Statistics</h3>
+      <p class="muted">See all enrolled students and how many times they’ve attended this semester.</p>
+      <a id="openStats" class="btn primary">Open Student Statistics</a>
+    </div>
+  </div>
+
+  <div id="error"></div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole, q } from "./js/core.js";
+
+    // ---------- Local date helpers (fix off-by-one issues) ----------
+    function pad(n){ return n.toString().padStart(2,'0'); }
+    function localDayKeyFromISO(iso){
+      const d = new Date(iso);
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    }
+    function prettyLocalDay(dayISO){
+      const [y,m,d] = dayISO.split('-').map(Number);
+      return new Date(y, m-1, d).toLocaleDateString(undefined,{ month:'long', day:'numeric', year:'numeric' });
+    }
+    function monthLabelFromDay(dayISO){
+      const [y,m,d] = dayISO.split('-').map(Number);
+      return new Date(y, m-1, d).toLocaleString(undefined,{ month:'long', year:'numeric' });
+    }
+    // ----------------------------------------------------------------
+
+    const classId = q("class_id");
+    const accWrap  = document.getElementById("accordions");
+    const dateMeta = document.getElementById("dateMeta");
+    const errEl    = document.getElementById("error");
+    const titleEl  = document.getElementById("title");
+    document.getElementById("expandAll").onclick = ()=>[...accWrap.querySelectorAll("details")].forEach(d=>d.open=true);
+    document.getElementById("collapseAll").onclick = ()=>[...accWrap.querySelectorAll("details")].forEach(d=>d.open=false);
+    document.getElementById("openStats").onclick = ()=>location.href=`./class_stats.html?class_id=${classId}`;
+
+    (async () => {
+      await requireAuth();
+      if ((await getRole())!=="teacher") { location.href="./student_scans.html"; return; }
+      if (!classId){ errEl.textContent="Missing class_id"; return; }
+
+      const { data: cls } = await supabase.from("classes")
+        .select("class_code,class_name").eq("id", classId).single();
+      titleEl.textContent = `${cls.class_code} — ${cls.class_name}`;
+
+      const { data: rows, error } = await supabase
+        .from("attendance")
+        .select("scan_time")
+        .eq("class_id", classId)
+        .order("scan_time", { ascending:false });
+      if (error){ errEl.textContent = error.message; return; }
+
+      // Group by LOCAL day, then by month label
+      const countsByDay = new Map();
+      (rows||[]).forEach(r=>{
+        const day = localDayKeyFromISO(r.scan_time);
+        countsByDay.set(day, (countsByDay.get(day)||0) + 1);
+      });
+      const byMonth = new Map();
+      [...countsByDay.keys()].forEach(day=>{
+        const label = monthLabelFromDay(day);
+        if (!byMonth.has(label)) byMonth.set(label, []);
+        byMonth.get(label).push(day);
+      });
+
+      // Render
+      accWrap.innerHTML = "";
+      let totalDays = 0;
+      [...byMonth.entries()].forEach(([month, days])=>{
+        days.sort().reverse();
+        totalDays += days.length;
+        const det = document.createElement("details");
+        det.open = true;
+        det.innerHTML = `<summary>${month}</summary>`;
+        const bucket = document.createElement("div");
+        days.forEach(d=>{
+          const a = document.createElement("a");
+          a.className = "pill";
+          a.href = `./class_roster.html?class_id=${classId}&date=${d}`; // pass LOCAL day
+          a.textContent = prettyLocalDay(d);
+          bucket.appendChild(a);
+        });
+        det.appendChild(bucket);
+        accWrap.appendChild(det);
+      });
+      dateMeta.textContent = totalDays ? `${totalDays} date${totalDays>1?"s":""} with scans` : "No scans yet.";
+    })();
+  </script>
+</body>
+</html>

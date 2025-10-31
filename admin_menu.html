@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Admin • Professors</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280;--ink:#0f172a;--btn:#2563eb;--btnText:#fff;--bg:#fafafa}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:var(--ink);max-width:1100px;margin:2rem auto;padding:0 1rem}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem}
+    h1{margin:0}
+    .btn{display:inline-flex;align-items:center;justify-content:center;padding:.6rem .9rem;border-radius:10px;border:1px solid var(--border);background:#fff;cursor:pointer;font-weight:600}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+    .card{border:1px solid var(--border);background:#fff;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+    .title{font-weight:600}.sub{color:var(--muted);font-size:.9rem}
+    .error{white-space:pre-wrap;color:#b00020;margin-top:10px}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Admin • Professors</h1>
+    <button id="logoutBtn" class="btn">Sign Out</button>
+  </header>
+
+  <div class="grid" id="grid"></div>
+  <div id="error" class="error"></div>
+
+  <script type="module">
+    import { supabase, requireAuth, getRole } from "./js/core.js";
+
+    document.getElementById("logoutBtn").onclick = async ()=>{ await supabase.auth.signOut(); location.href="./index.html"; };
+
+    const grid = document.getElementById("grid");
+    const err  = document.getElementById("error");
+
+    (async () => {
+      await requireAuth();
+      if ((await getRole())!=="admin") { location.href="./index.html"; return; }
+
+      const { data, error } = await supabase
+        .from("professors")
+        .select("email, full_name")
+        .order("full_name", { ascending: true });
+
+      if (error){ err.textContent = error.message; return; }
+
+      grid.innerHTML = "";
+      (data||[]).forEach(p=>{
+        const el = document.createElement("div");
+        el.className = "card";
+        el.innerHTML = `
+          <div class="title">${p.full_name || p.email}</div>
+          <div class="sub">${p.email}</div>
+          <a class="btn" href="./admin_professor.html?email=${encodeURIComponent(p.email)}">Open</a>
+        `;
+        grid.appendChild(el);
+      });
+
+      if (!(data||[]).length) {
+        grid.innerHTML = `<div class="card"><div class="title">No professors yet</div><div class="sub">Add with <code>enroll_professor(email, class_code)</code>.</div></div>`;
+      }
+    })();
+  </script>
+</body>
+</html>
